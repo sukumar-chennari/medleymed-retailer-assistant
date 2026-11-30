@@ -2637,3 +2637,38 @@ class TestReorderingAParticularPastOrder:
         _chat("s1", "cancel the ibuprofen order")
         assert [o["status"] for o in store.list_orders("demo_user")] == ["placed", "cancelled", "placed"]
         assert store.get_pending_address_confirmation("s1") is None
+
+
+class TestLookingAtAnOrderIsNotPlacingOne:
+    """Found Nov 30: 11 of 17 order-lookup messages STARTED A NEW ORDER for the product named — "check my
+    ibuprofen order", "status of my ibuprofen order", "my ibuprofen order", "track my ibuprofen order",
+    "ibuprofen order status", "show the ibuprofen order" — because "order" matched as a verb when it was a noun."""
+
+    @pytest.fixture(autouse=True)
+    def _no_model(self, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+
+    @pytest.mark.parametrize("text", [
+        "show the ibuprofen order", "show me the ibuprofen order", "check my ibuprofen order", "view the paracetamol order",
+        "see my cetirizine order", "status of my ibuprofen order", "details of the ibuprofen order", "find my ibuprofen order",
+        "look up my ibuprofen order", "ibuprofen order status", "my ibuprofen order", "list the ibuprofen orders",
+        "where is my ibuprofen order", "track my ibuprofen order", "what about my ibuprofen order", "is my ibuprofen order confirmed",
+        "order status ibuprofen", "show ibuprofen order history",
+    ])
+    def test_a_lookup_starts_nothing(self, text):
+        _chat("s1", text)
+        assert store.get_pending_order("s1") is None and store.get_pending_address_confirmation("s1") is None
+        assert store.list_orders("demo_user") == []
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("order ibuprofen", "fev-003"), ("I want to order ibuprofen", "fev-003"), ("please order ibuprofen", "fev-003"),
+        ("I'd like to place an order for ibuprofen", "fev-003"), ("make an order of ibuprofen", "fev-003"),
+        ("new order: ibuprofen", "fev-003"), ("I want to make a new order for ibuprofen", "fev-003"),
+        ("please place an order for 2 ibuprofen", "fev-003"), ("order: ibuprofen x2", "fev-003"), ("place an order for cetirizine", "col-001"),
+        ("place my order for ibuprofen", "fev-003"), ("add ibuprofen to my order", "fev-003"),
+        ("put ibuprofen in my order", "fev-003"), ("I want ibuprofen in my order", "fev-003"), ("my order is ibuprofen", "fev-003"),
+    ])
+    def test_a_real_order_still_starts_one(self, text, product_id):
+        _chat("s1", text)
+        pending = store.get_pending_order("s1")
+        assert pending and pending["product_id"] == product_id, text

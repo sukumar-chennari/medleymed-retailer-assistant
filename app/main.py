@@ -808,9 +808,29 @@ def _product_aliases(product: dict, catalog: list[dict]) -> list[str]:
     return sorted(set(aliases), key=len, reverse=True)
 
 
+# "order" as a NOUN: "my ibuprofen order", "check my ibuprofen order", "status of the ibuprofen order",
+# "ibuprofen order status", "track my cetirizine order". All of these STARTED A NEW ORDER for the product named
+# (11 of 17 lookup phrasings, found Nov 30): the word "order" matched as if it were the verb.
+_ORDER_AS_NOUN_RE = re.compile(
+    # at least ONE word between the determiner and "order": "my ibuprofen order", "the last order". Without
+    # it ("place my order for ibuprofen", "add ibuprofen to my order", "my order is ibuprofen") the order is
+    # being CREATED, and must still be.
+    r"\b(?:my|the|your|this|that|previous|last|latest|recent|first|second|third|old|past|earlier)\s+(?:[\w'&-]+\s+){1,3}orders?\b"
+    r"|\borders?\s+(?:status|history|details?|number|id|confirmation|summary|tracking|total|date|list)\b"
+    r"|\b(?:show|list|view|see|check|find|track|status|details?|history|look\s+up|lookup)\b.{0,30}\borders?\b",
+    re.IGNORECASE,
+)
+
+
+def _order_is_a_noun(text: str) -> bool:
+    return bool(_ORDER_AS_NOUN_RE.search(text))
+
+
 def _resolve_named_product_order(text: str) -> tuple[dict, int] | None:
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > _MAX_NAMED_ORDER_WORDS or "@" in text:
+        return None
+    if _order_is_a_noun(text):
         return None
     # "... ship to 9 Oak Ave": the 9 belongs to an address, not a quantity (the
     # complete version of this message is handled by _parse_compound_order).
@@ -862,6 +882,8 @@ _MULTI_SPLIT_RE = re.compile(r"\s*(?:,|&|\+|\band\b|\bplus\b|\bthen\b|\balso\b)\
 def _multi_product_order(text: str) -> list[tuple[dict, int]] | None:
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > 26 or "@" in text or "?" in text or words[0] in _QUESTION_WORDS or is_info_question(text):
+        return None
+    if _order_is_a_noun(text):
         return None
     if not (_has_unnegated_intent(text, ORDER_INTENT_RE) or _has_unnegated_intent(text, _NAMED_ORDER_VERB_RE)):
         return None
