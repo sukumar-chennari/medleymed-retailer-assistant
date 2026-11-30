@@ -966,6 +966,50 @@ def _reply_for_specific_reorder(session_id: str, order: dict, text: str = "") ->
     return f"Reordering {order['order_id']} ({shown} x {order['product_name']}).\n\n{_reply_for_start_order_result(started)}"
 
 
+# Changing an order that is ALREADY PLACED ("change my order to 2", "update ord-0002 quantity to 2", "add
+# another ibuprofen to my last order", "swap my paracetamol for ibuprofen"). Nothing in the shop edits a
+# placed order. These went to the model (which could say "updated!") or, once order lookups were answered in
+# code, just showed the order with no word that it had NOT changed (found Nov 30). The honest answer, naming
+# the order and the way to get what they want.
+_MODIFY_VERB_RE = re.compile(
+    r"\b(?:change|update|edit|modify|amend|swap|replace|switch|increase|decrease|reduce|adjust|alter|add|make|set|instead)\b", re.IGNORECASE
+)
+_ORDER_SELECTOR_RE = re.compile(r"\bord-?\d+\b|\b(?:my|the)\s+(?:[\w'&-]+\s+){0,2}orders?\b|\border\s*(?:number|no\.?)?\s*#?\s*\d+\b", re.IGNORECASE)
+
+
+def _order_modification_reply(text: str) -> str | None:
+    words = re.findall(r"[a-z']+", text.lower())
+    if not words or len(words) > 18 or "@" in text or "?" in text and words[0] in _QUESTION_WORDS and words[0] not in {"can", "could"}:
+        return None
+    if not _MODIFY_VERB_RE.search(text) or not _ORDER_SELECTOR_RE.search(text):
+        return None
+    if _is_order_address_change(text) or _has_cancel_intent(text) or _has_reorder_intent(text) or _REORDER_SELECTOR_INTENT_RE.search(text):
+        return None
+    # "add ibuprofen to my order" while ordering is how an order is built, not a change to a placed one
+    if re.search(r"\b(?:add|put)\b.{0,30}\b(?:to|in|into)\s+my\s+order\b", text, re.IGNORECASE) and not re.search(r"\bord-?\d+\b|\b(?:last|previous|latest)\b", text, re.IGNORECASE):
+        return None
+    orders = sorted(store.list_orders("demo_user"), key=lambda o: int(o["order_id"].split("-")[-1]))
+    if not orders:
+        return "You don't have any orders to change yet."
+    active = [o for o in orders if o["status"] != "cancelled"]
+    target = None
+    for match in re.finditer(r"\bord-?\s*(\d{1,4})\b|\border\s*(?:number|no\.?)?\s*#?\s*(\d{1,4})\b", text, re.IGNORECASE):
+        target_id = f"ord-{int(match.group(1) or match.group(2)):04d}"
+        target = next((o for o in orders if o["order_id"] == target_id), None)
+        if target is None:
+            return f"I couldn't find an order with the ID {target_id}."
+        break
+    if target is None:
+        named = _orders_naming_a_product(text, active)
+        target = named[-1] if named else (active[-1] if active else orders[-1])
+    if target["status"] == "cancelled":
+        return f"Order {target['order_id']} is already cancelled, so there is nothing to change. If you want it again, say \"reorder {target['order_id']}\"."
+    return (
+        f"I can't change an order that's already placed ({target['order_id']}: {target['quantity']} x {target['product_name']}). "
+        f'If you want a different quantity or product, I can cancel it (say "cancel {target["order_id"]}") and you can place a new order.'
+    )
+
+
 # Questions about the customer's orders, answered from the real order rows: a particular order ("status of
 # ord-2", "is ord-0002 cancelled", "the ibuprofen order"), a list ("show my cancelled orders", "order
 # history"), a count ("how many orders have I placed") and a total ("how much did I spend"). They went to the
@@ -999,6 +1043,8 @@ def _order_lookup_reply(text: str) -> str | None:
     if not words or len(words) > 16 or "@" in text or "?" in text and len(words) > 14:
         return None
     if _has_cancel_intent(text) or _REORDER_SELECTOR_INTENT_RE.search(text) or _has_reorder_intent(text):
+        return None
+    if _MODIFY_VERB_RE.search(text) and _ORDER_SELECTOR_RE.search(text):
         return None
     # other handlers own these (found by the existing tests when this one was added): a receipt request
     # ("resend my order confirmation"), a delivery / tracking / refund policy question ("track my order"),
@@ -2581,6 +2627,10 @@ def chat(req: ChatRequest):
             and (compound_order := _parse_compound_order(text))
         ):
             reply = _place_compound_order(req.session_id, compound_order)
+            messages.append({"role": "user", "content": text})
+            messages.append({"role": "assistant", "content": reply})
+        elif text and not pending_product_id and not pending_address_confirmation and (modification_reply := _order_modification_reply(text)):
+            reply = modification_reply
             messages.append({"role": "user", "content": text})
             messages.append({"role": "assistant", "content": reply})
         elif text and (lookup_reply := _order_lookup_reply(text)):

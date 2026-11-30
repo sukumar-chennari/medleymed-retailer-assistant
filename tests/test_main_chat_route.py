@@ -2737,3 +2737,63 @@ class TestQuestionsAboutMyOrdersAreAnsweredFromTheOrderRows:
     def test_a_cancel_or_a_reorder_is_not_a_lookup(self):
         assert "has been cancelled" in _chat("s1", "cancel the cetirizine order")
         assert "Reordering ord-0001" in _chat("s1", "reorder ord-0001")
+
+
+class TestChangingAnOrderThatIsAlreadyPlaced:
+    """Found Nov 30: nothing in the shop edits a placed order, yet "change my order to 2", "update ord-0002
+    quantity to 2", "add another ibuprofen to my last order" and "change ord-0001 to ibuprofen" went to the
+    model (which could answer "updated!") — and, once order lookups were answered in code, just showed the
+    order with no word that it had NOT changed. The honest answer names the order and how to get what they want."""
+
+    @pytest.fixture(autouse=True)
+    def _orders(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.save_address("demo_user", "10 High St, Leeds")
+        store.create_order("demo_user", "fev-001", "10 High St, Leeds", 1)    # ord-0001 paracetamol
+        store.create_order("demo_user", "fev-003", "10 High St, Leeds", 1)    # ord-0002 ibuprofen
+
+    @staticmethod
+    def _unchanged():
+        return [(o["order_id"], o["product_id"], o["quantity"], o["status"]) for o in store.list_orders("demo_user")] == [
+            ("ord-0001", "fev-001", 1, "placed"), ("ord-0002", "fev-003", 1, "placed")]
+
+    @pytest.mark.parametrize("text, order_id", [
+        ("change my order to 2", "ord-0002"), ("change the quantity of ord-0001 to 3", "ord-0001"), ("update ord-0002 quantity to 2", "ord-0002"),
+        ("add another ibuprofen to my last order", "ord-0002"), ("add one more paracetamol to ord-0001", "ord-0001"),
+        ("change ord-0001 to ibuprofen", "ord-0001"), ("replace the ibuprofen order with cetirizine", "ord-0002"), ("edit my order", "ord-0002"),
+        ("modify ord-0002", "ord-0002"), ("increase the quantity on my last order", "ord-0002"), ("I want 2 instead of 1 on ord-0001", "ord-0001"),
+        ("change my last order to 2 tablets", "ord-0002"), ("can you change my order", "ord-0002"), ("amend my order", "ord-0002"),
+        ("reduce ord-0002 to 1", "ord-0002"), ("make ord-0002 2 instead", "ord-0002"),
+    ])
+    def test_it_says_it_cannot_and_names_the_order_and_the_way(self, text, order_id):
+        reply = _chat("s1", text)
+        assert reply.startswith("I can't change an order that's already placed"), reply
+        assert order_id in reply and f'say "cancel {order_id}"' in reply
+        assert self._unchanged()
+
+    def test_a_cancelled_order_is_not_offered_for_cancelling_again(self):
+        store.cancel_order("ord-0002", "demo_user")
+        reply = _chat("s1", "change ord-0002 to 2")
+        assert "already cancelled" in reply and 'reorder ord-0002' in reply
+
+    def test_an_unknown_order_is_reported(self):
+        assert _chat("s1", "update ord-9 quantity to 2") == "I couldn't find an order with the ID ord-0009."
+
+    def test_with_no_orders_it_says_so(self):
+        for order in ("ord-0001", "ord-0002"):
+            store.cancel_order(order, "demo_user")
+        # both cancelled: the last active does not exist, so the reply is about a cancelled order
+        assert "already cancelled" in _chat("s1", "edit my order")
+
+    @pytest.mark.parametrize("text", [
+        "add ibuprofen to my order", "put ibuprofen in my order", "place my order for ibuprofen", "I want ibuprofen in my order",
+        "change my delivery address for ord-0001", "update the shipping address on my last order", "cancel ord-0001", "reorder ord-0001",
+        "show my orders", "is ord-0002 cancelled",
+    ])
+    def test_other_requests_are_not_mistaken_for_a_change(self, text):
+        assert "I can't change an order" not in _chat("s1", text)
+
+    def test_changing_the_quantity_of_a_PENDING_order_still_works(self):
+        _chat("s1", "order cetirizine")
+        reply = _chat("s1", "make it 2")
+        assert reply.startswith("Got it — 2 x Cetirizine")
