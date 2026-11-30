@@ -966,6 +966,108 @@ def _reply_for_specific_reorder(session_id: str, order: dict, text: str = "") ->
     return f"Reordering {order['order_id']} ({shown} x {order['product_name']}).\n\n{_reply_for_start_order_result(started)}"
 
 
+# Questions about the customer's orders, answered from the real order rows: a particular order ("status of
+# ord-2", "is ord-0002 cancelled", "the ibuprofen order"), a list ("show my cancelled orders", "order
+# history"), a count ("how many orders have I placed") and a total ("how much did I spend"). They went to the
+# model, which has to be trusted to call the lookup tool and to repeat the numbers right (found Nov 30);
+# every figure here is computed, so none can be invented.
+_ORDER_WORD_RE = re.compile(r"\borders?\b|\bord-?\d+\b|\bpurchases?\b", re.IGNORECASE)
+# "how many orders have I placed" is about the customer's orders; "how many can I order" is the limit
+_HOW_MANY_RE = re.compile(
+    r"\bhow\s+many\s+orders?\s+(?:have\s+i|did\s+i|do\s+i\s+have|i\s+have|i'?ve|are\s+there|in\s+total|so\s+far)\b", re.IGNORECASE
+)
+# questions ABOUT ordering in general, which have their own answers (the limit, the policy) or the model
+_GENERAL_ORDER_QUESTION_RE = re.compile(
+    r"\b(?:max(?:imum)?|min(?:imum)?|limit)\b.{0,25}\borders?\b|\borders?\b.{0,25}\b(?:max(?:imum)?|min(?:imum)?|limit|quantity|process|policy|tracking|minimum)\b"
+    r"|\b(?:can|could|may|should)\s+(?:i|we|you)\b.{0,30}\border\b|\bhow\s+(?:do|to|can)\s+(?:i\s+)?(?:place|make|put|do)\b"
+    r"|\bwhat\s+(?:is|are|'s)\s+(?:an?|the)\s+orders?\b|\bdo\s+you\s+(?:have|offer|do|support)\b|\borders?\s+(?:are\s+)?possible\b"
+    r"|\bhow\s+(?:many|much|long)\b(?!.{0,20}\b(?:orders?\s+(?:have|did|do)\s+i|i\s+(?:spend|spent|pay|paid)))",
+    re.IGNORECASE,
+)
+_SPEND_RE = re.compile(r"\bhow\s+much\s+(?:did|have|do)\s+i\s+(?:spend|spent|pay|paid)\b|\b(?:total|amount)\s+(?:i\s+)?(?:spent|spend|paid)\b|\bhow\s+much\s+have\s+i\s+spent\b", re.IGNORECASE)
+_STATUS_FILTER_CANCELLED_RE = re.compile(r"\bcancell?ed\b", re.IGNORECASE)
+_STATUS_FILTER_ACTIVE_RE = re.compile(r"\b(?:active|open|current|pending|placed|live)\b", re.IGNORECASE)
+_FIRST_LAST_RE = re.compile(
+    r"\b(?:(?P<last>last|latest|most\s+recent|previous|newest|final)|(?P<first>first|earliest|oldest))\s+(?:one|order|purchase)\b"
+    r"|\bwhat\s+(?:did|have)\s+i\s+order(?:ed)?\s+(?:(?P<last2>last|most\s+recently)|(?P<first2>first))\b",
+    re.IGNORECASE,
+)
+
+
+def _order_lookup_reply(text: str) -> str | None:
+    words = re.findall(r"[a-z']+", text.lower())
+    if not words or len(words) > 16 or "@" in text or "?" in text and len(words) > 14:
+        return None
+    if _has_cancel_intent(text) or _REORDER_SELECTOR_INTENT_RE.search(text) or _has_reorder_intent(text):
+        return None
+    # other handlers own these (found by the existing tests when this one was added): a receipt request
+    # ("resend my order confirmation"), a delivery / tracking / refund policy question ("track my order"),
+    # changing the address of a placed order, and the saved email / address queries
+    if _is_receipt_request(text) or _policy_reply(text) or _is_order_address_change(text) or _is_email_query(text) or _is_address_query(text):
+        return None
+    spend = bool(_SPEND_RE.search(text))
+    if _GENERAL_ORDER_QUESTION_RE.search(text) and not spend and not _HOW_MANY_RE.search(text) and not re.search(r"\bord-?\d+\b", text, re.IGNORECASE):
+        return None
+    if not (_ORDER_WORD_RE.search(text) or spend):
+        return None
+    what_did_i_order = bool(re.search(r"\bwhat\s+(?:did|have)\s+i\s+order(?:ed)?\b", text, re.IGNORECASE))
+    has_id = bool(re.search(r"\bord-?\d+\b", text, re.IGNORECASE))
+    if not (spend or what_did_i_order or has_id or _order_is_a_noun(text) or _HOW_MANY_RE.search(text) or re.search(r"\b(?:is|was|did|are|do|have|what|which)\b", text, re.IGNORECASE)
+            or re.fullmatch(r"(?:my\s+)?orders?", text.strip(" ?!.").lower())):
+        return None
+    if not (what_did_i_order or has_id) and _has_unnegated_intent(re.sub(_ORDER_AS_NOUN_RE, " ", text), ORDER_INTENT_RE) and not _HOW_MANY_RE.search(text) and not spend:
+        # "order" still a VERB once the noun uses are removed ("I want to order ibuprofen")
+        return None
+    orders = sorted(store.list_orders("demo_user"), key=lambda o: int(o["order_id"].split("-")[-1]))
+    if not orders:
+        return "You haven't placed any orders yet."
+    active = [o for o in orders if o["status"] != "cancelled"]
+
+    if spend:
+        total = round(sum(o.get("total_price_usd", 0) for o in active), 2)
+        cancelled = len(orders) - len(active)
+        extra = f" ({cancelled} cancelled order{'s are' if cancelled != 1 else ' is'} not counted)" if cancelled else ""
+        return f"Your {len(active)} active order{'s' if len(active) != 1 else ''} add up to ${total:.2f}{extra}."
+    if _HOW_MANY_RE.search(text) and not re.search(r"\bord-?\d+\b", text, re.IGNORECASE):
+        cancelled = len(orders) - len(active)
+        return f"You have placed {len(orders)} order{'s' if len(orders) != 1 else ''}: {len(active)} active and {cancelled} cancelled."
+
+    chosen = None
+    ids: list[str] = []
+    for match in re.finditer(r"\bord-?\s*(\d{1,4})\b|\border\s*(?:number|no\.?|num)\s*#?\s*(\d{1,4})\b", text, re.IGNORECASE):
+        ids.append(f"ord-{int(match.group(1) or match.group(2)):04d}")
+    ids = list(dict.fromkeys(ids))
+    if ids:
+        chosen = [o for o in orders if o["order_id"] in ids]
+        if not chosen:
+            return f"I couldn't find an order with the ID {ids[0]}."
+    else:
+        ordinal = _ORDINAL_RE.search(text)
+        first_last = _FIRST_LAST_RE.search(text)
+        if ordinal:
+            position = _ORDINAL_WORDS.get((ordinal.group(1) or "").lower()) or int(ordinal.group(2))
+            if not 1 <= position <= len(orders):
+                return f"You only have {len(orders)} order{'s' if len(orders) != 1 else ''}, so there is no number {position}."
+            chosen = [orders[position - 1]]
+        elif first_last:
+            chosen = [orders[-1]] if (first_last.group("last") or first_last.group("last2")) else [orders[0]]
+        else:
+            named = _orders_naming_a_product(text, orders)
+            if named:
+                chosen = named
+    if chosen is None:
+        chosen = orders
+        if _STATUS_FILTER_CANCELLED_RE.search(text):
+            chosen = [o for o in orders if o["status"] == "cancelled"]
+            if not chosen:
+                return "You don't have any cancelled orders."
+        elif _STATUS_FILTER_ACTIVE_RE.search(text):
+            chosen = active
+            if not chosen:
+                return "You don't have any active orders."
+    return guardrails.build_order_status_report(chosen)
+
+
 # "Change my shipping address to X" and "what address do you have on file?"
 # have no tool-backed path that works with the small local model. Real bug,
 # found by a live probe: the model called save_address, then wrote "Order
@@ -2479,6 +2581,10 @@ def chat(req: ChatRequest):
             and (compound_order := _parse_compound_order(text))
         ):
             reply = _place_compound_order(req.session_id, compound_order)
+            messages.append({"role": "user", "content": text})
+            messages.append({"role": "assistant", "content": reply})
+        elif text and (lookup_reply := _order_lookup_reply(text)):
+            reply = lookup_reply
             messages.append({"role": "user", "content": text})
             messages.append({"role": "assistant", "content": reply})
         elif text and (multi_order := _multi_product_order(text)):

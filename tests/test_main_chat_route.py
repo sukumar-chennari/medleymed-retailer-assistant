@@ -2672,3 +2672,68 @@ class TestLookingAtAnOrderIsNotPlacingOne:
         _chat("s1", text)
         pending = store.get_pending_order("s1")
         assert pending and pending["product_id"] == product_id, text
+
+
+class TestQuestionsAboutMyOrdersAreAnsweredFromTheOrderRows:
+    """Found Nov 30: "how many orders have I placed", "how much did I spend", "show my cancelled orders",
+    "is ord-0002 cancelled", "what did I order last" all went to the model, which has to be trusted to call the
+    lookup tool and to repeat the numbers correctly. Each is now computed from the real rows."""
+
+    @pytest.fixture(autouse=True)
+    def _orders(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.save_address("demo_user", "10 High St, Leeds")
+        store.create_order("demo_user", "fev-001", "10 High St, Leeds", 1)    # ord-0001 $4.99
+        store.create_order("demo_user", "fev-003", "10 High St, Leeds", 2)    # ord-0002 $10.58, cancelled below
+        store.create_order("demo_user", "col-001", "10 High St, Leeds", 1)    # ord-0003 $5.99
+        store.cancel_order("ord-0002", "demo_user")
+
+    @pytest.mark.parametrize("text, ids", [
+        ("what is the status of ord-0001", ["ord-0001"]), ("status of ord-2", ["ord-0002"]), ("details of ord-0002", ["ord-0002"]),
+        ("is ord-0002 cancelled", ["ord-0002"]), ("total of ord-0001", ["ord-0001"]), ("how much was ord-0002", ["ord-0002"]),
+        ("where is ord-0003 shipping to", ["ord-0003"]),
+        ("show the ibuprofen order", ["ord-0002"]), ("did my ibuprofen order go through", ["ord-0002"]), ("check my cetirizine order", ["ord-0003"]),
+        ("what was my first order", ["ord-0001"]), ("what did I order last", ["ord-0003"]), ("what's in my last order", ["ord-0003"]),
+        ("show my cancelled orders", ["ord-0002"]), ("show my orders", ["ord-0001", "ord-0002", "ord-0003"]),
+        ("order history", ["ord-0001", "ord-0002", "ord-0003"]), ("my orders", ["ord-0001", "ord-0002", "ord-0003"]),
+        ("do I have any orders", ["ord-0001", "ord-0002", "ord-0003"]), ("show only active orders", ["ord-0001", "ord-0003"]),
+    ])
+    def test_the_right_rows_are_shown(self, text, ids):
+        reply = _chat("s1", text)
+        shown = [token for token in ["ord-0001", "ord-0002", "ord-0003"] if f"Order ID: {token}" in reply]
+        assert shown == ids, (text, reply)
+
+    def test_the_status_comes_from_the_row(self):
+        reply = _chat("s1", "is ord-0002 cancelled")
+        assert "Status: cancelled" in reply and "Total: $10.58" in reply and "Quantity: 2" in reply
+
+    def test_a_count_and_a_total_are_computed(self):
+        assert _chat("s1", "how many orders have I placed") == "You have placed 3 orders: 2 active and 1 cancelled."
+        assert _chat("s1", "how much did I spend") == "Your 2 active orders add up to $10.98 (1 cancelled order is not counted)."
+
+    def test_an_unknown_order_or_position_is_reported(self):
+        assert _chat("s1", "status of ord-9") == "I couldn't find an order with the ID ord-0009."
+        assert _chat("s1", "show the fifth order") == "You only have 3 orders, so there is no number 5."
+
+    def test_with_no_orders_it_says_so(self):
+        for order in ("ord-0001", "ord-0003"):
+            store.cancel_order(order, "demo_user")
+        assert _chat("s1", "show my active orders") == "You don't have any active orders."
+
+    @pytest.mark.parametrize("text, must_contain", [
+        ("what is the maximum order quantity", "You can order up to 2"), ("how many can I order", "You can order up to 2"),
+    ])
+    def test_the_order_limit_questions_keep_their_own_answer(self, text, must_contain):
+        assert must_contain in _chat("s1", text)
+
+    @pytest.mark.parametrize("text", [
+        "what is an order id", "do you have order tracking", "how many orders can I place", "what orders are possible",
+        "how do I place an order", "can I order more than 2", "is it safe to order", "what is your order policy", "is there a minimum order",
+    ])
+    def test_general_questions_about_ordering_are_not_lookups(self, text):
+        reply = _chat("s1", text)
+        assert "Order ID:" not in reply and "You have placed" not in reply, (text, reply)
+
+    def test_a_cancel_or_a_reorder_is_not_a_lookup(self):
+        assert "has been cancelled" in _chat("s1", "cancel the cetirizine order")
+        assert "Reordering ord-0001" in _chat("s1", "reorder ord-0001")
