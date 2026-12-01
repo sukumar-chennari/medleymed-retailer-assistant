@@ -2797,3 +2797,45 @@ class TestChangingAnOrderThatIsAlreadyPlaced:
         _chat("s1", "order cetirizine")
         reply = _chat("s1", "make it 2")
         assert reply.startswith("Got it — 2 x Cetirizine")
+
+
+class TestAProductToAvoidIsNotAProductToOrder:
+    """Found Dec 1: "recommend something instead of ibuprofen" and "I want something other than ibuprofen" STARTED
+    AN ORDER FOR IBUPROFEN — the opposite of what was asked — and with an ibuprofen order waiting, "actually
+    cetirizine instead of ibuprofen" stayed on ibuprofen."""
+
+    @pytest.fixture(autouse=True)
+    def _no_model(self, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+
+    @pytest.mark.parametrize("text", [
+        "recommend something instead of ibuprofen", "I want something other than ibuprofen", "anything but ibuprofen",
+        "I need something rather than ibuprofen", "give me anything except ibuprofen", "I want a cold medicine, not ibuprofen",
+        "I need something without ibuprofen", "avoid ibuprofen, what else do you have",
+    ])
+    def test_the_product_to_avoid_is_not_ordered(self, text):
+        _chat("s1", text)
+        assert store.get_pending_order("s1") is None and store.get_pending_address_confirmation("s1") is None
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("order cetirizine instead of ibuprofen", "col-001"), ("I want cetirizine not ibuprofen", "col-001"),
+        ("order the cold & flu, not ibuprofen", "col-003"),
+    ])
+    def test_the_product_that_is_wanted_is_ordered(self, text, product_id):
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == product_id
+
+    @pytest.mark.parametrize("text", ["actually not ibuprofen, cetirizine instead", "actually cetirizine instead of ibuprofen"])
+    def test_a_switch_while_an_order_waits_goes_to_the_new_product(self, text):
+        _chat("s1", "order ibuprofen")
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == "col-001"
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("order ibuprofen", "fev-003"), ("I want to order ibuprofen", "fev-003"), ("I need ibuprofen", "fev-003"), ("give me ibuprofen", "fev-003"),
+        ("I want 2 ibuprofen", "fev-003"), ("order ibuprofen not paracetamol", "fev-003"), ("no, I want ibuprofen", "fev-003"),
+        ("I need ibuprofen, no paracetamol", "fev-003"), ("I want ibuprofen but not now", "fev-003"), ("I'd like to place an order for ibuprofen", "fev-003"),
+    ])
+    def test_ordinary_orders_are_unaffected(self, text, product_id):
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == product_id

@@ -826,6 +826,13 @@ def _order_is_a_noun(text: str) -> bool:
     return bool(_ORDER_AS_NOUN_RE.search(text))
 
 
+_EXCLUDING_BEFORE_RE = re.compile(
+    r"\b(?:instead\s+of|other\s+than|rather\s+than|apart\s+from|anything\s+but|everything\s+but|but\s+not|except(?:\s+for)?|besides|"
+    r"excluding|not|without|avoid(?:ing)?|no)\s+(?:the\s+|any\s+|some\s+|a\s+)?$",
+    re.IGNORECASE,
+)
+
+
 def _resolve_named_product_order(text: str) -> tuple[dict, int] | None:
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > _MAX_NAMED_ORDER_WORDS or "@" in text:
@@ -848,7 +855,12 @@ def _resolve_named_product_order(text: str) -> tuple[dict, int] | None:
     named = {}
     for product in catalog:
         for alias in _product_aliases(product, catalog):
-            if re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", normalized):
+            found = re.search(rf"(?<![a-z]){re.escape(alias)}(?![a-z])", normalized)
+            # "recommend something INSTEAD OF ibuprofen", "I want something OTHER THAN ibuprofen", "anything
+            # BUT ibuprofen": the product named is the one to AVOID, and it started an order for it (found Dec 1)
+            if found and _EXCLUDING_BEFORE_RE.search(normalized[max(0, found.start() - 24): found.start()]):
+                continue
+            if found:
                 named[product["id"]] = (product, alias)
                 break
     for product_id in {m.lower() for m in guardrails.PRODUCT_ID_RE.findall(text)}:
