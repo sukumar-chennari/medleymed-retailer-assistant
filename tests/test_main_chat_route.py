@@ -2839,3 +2839,18 @@ class TestAProductToAvoidIsNotAProductToOrder:
     def test_ordinary_orders_are_unaffected(self, text, product_id):
         _chat("s1", text)
         assert store.get_pending_order("s1")["product_id"] == product_id
+
+
+class TestTheSavedAddressIsJustTheAddress:
+    @pytest.mark.parametrize("text", [
+        "yes, but send it to 5 Oak Lane, Leeds", "yes ship it to 5 Oak Lane, Leeds", "yes but use 5 Oak Lane, Leeds instead",
+        "yes, my address is 5 Oak Lane, Leeds now", "ok, send to 5 Oak Lane, Leeds", "sure, 5 Oak Lane, Leeds",
+    ])
+    def test_the_order_ships_to_the_address_alone(self, monkeypatch, text):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.save_address("demo_user", "10 High St, Leeds")
+        _chat("s1", "order ibuprofen")
+        reply = _chat("s1", text)
+        assert "Shipping to: 5 Oak Lane, Leeds\n" in reply
+        assert store.list_orders("demo_user")[0]["address"] == "5 Oak Lane, Leeds"
+        assert store.get_address("demo_user") == "5 Oak Lane, Leeds"

@@ -681,3 +681,26 @@ class TestMoreWaysToChangeAWaitingQuantity:
 
     def test_a_relative_change_needs_a_current_quantity(self):
         assert main._quantity_change("one more") is None
+
+
+class TestAnAgreementBeforeAnAddress:
+    """Found Dec 1: answering "ship to this address, or a different one?" with "yes, but send it to 5 Oak
+    Lane, Leeds" saved the WHOLE sentence ("but send it to 5 Oak Lane, Leeds") as the shipping address — what is
+    printed on the receipt and used for the order. Same for "yes ship it to X", "yes but use X instead",
+    "yes, my address is X now"."""
+
+    @pytest.mark.parametrize("text", [
+        "yes, but send it to 5 Oak Lane, Leeds", "yes ship it to 5 Oak Lane, Leeds", "yes but use 5 Oak Lane, Leeds instead",
+        "yes, my address is 5 Oak Lane, Leeds now", "ok, send to 5 Oak Lane, Leeds", "sure, 5 Oak Lane, Leeds", "use 5 Oak Lane, Leeds",
+        "ok but ship to 5 Oak Lane, Leeds please", "yes, but 5 Oak Lane, Leeds", "alright, put 5 Oak Lane, Leeds",
+    ])
+    def test_only_the_address_is_kept(self, text):
+        assert main._strip_address_filler(text) == "5 Oak Lane, Leeds"
+
+    @pytest.mark.parametrize("text", [
+        "12 Baker Street, London", "10 Downing Street SW1A 2AA", "Now Lane 5, Leeds", "Then Street 4", "Today Avenue 2, York",
+        "Fine Street 3, Leeds", "But Lane 2", "Yes Street 3, Leeds", "Use Lane 7", "Put Street 8", "5 Fine Road, Leeds", "12 Sure Lane",
+        "22 Ok Street", "Sure Road 5, Leeds", "No. 5 Oak St, Leeds",
+    ])
+    def test_a_real_address_is_never_altered(self, text):
+        assert main._strip_address_filler(text) == text

@@ -148,12 +148,14 @@ def _is_bare_email(text: str) -> bool:
 _ADDRESS_LEAD_IN = (
     r"(?:actually\s+)?(?:please\s+)?"
     r"(?:(?:ship|send|deliver)\s+(?:it\s+|this\s+|that\s+|them\s+)?to"
+    r"|(?:use|put)(?=\s+\d)"
     r"|(?:my|the|our)\s+(?:(?:new|home|shipping|delivery|current)\s+)?address\s+(?:is|would\s+be|will\s+be)"
     r"|(?:(?:shipping|delivery|new|home)\s+)?address\s*:)"
 )
 ADDRESS_FILLER_RE = re.compile(r"^\s*" + _ADDRESS_LEAD_IN + r"[\s:,\-]+", re.IGNORECASE)
 # "...London please" / "...thanks": politeness after the address is not part of it.
-_ADDRESS_TRAILER_RE = re.compile(r"[\s,.!;]+(?:please|pls|plz|thanks|thank\s+you|thx|ty)[\s.!]*$", re.IGNORECASE)
+_ADDRESS_TRAILER_RE = re.compile(r"[\s,.!;]+(?:(?:instead|now|then|today)[\s,.!;]+)*(?:please|pls|plz|thanks|thank\s+you|thx|ty)?[\s.!]*$", re.IGNORECASE)
+_ADDRESS_TRAILING_WORD_RE = re.compile(r"[\s,.!;]+(?:instead|now|then|today|please|pls|plz|thanks|thank\s+you|thx|ty)(?:[\s,.!;]+(?:instead|now|then|today|please|pls|plz|thanks|thank\s+you|thx|ty))*[\s.!]*$", re.IGNORECASE)
 
 
 # The "no, ..." / "actually ..." that starts an answer to "ship to this address, or a
@@ -164,7 +166,11 @@ _ADDRESS_ANSWER_WORDS_RE = re.compile(
     r"^\s*(?:(?:actually|instead)[\s,.!]+"
     # a street can be called "Well Street" or "Yes Lane": these only count with punctuation
     r"|(?:nope|nah|well|ok|okay|yes|yeah|sure)\s*[,.!]\s*"
-    r"|no\s*,\s*|(?:no|nope|nah)\s+(?=(?:please\s+)?(?:ship|send|deliver)\b))+",
+    r"|no\s*,\s*|(?:no|nope|nah)\s+(?=(?:please\s+)?(?:ship|send|deliver)\b)"
+    # "yes, but send it to X" / "yes ship it to X" / "ok but use X": an agreement followed by the change
+    # (found Dec 1: the WHOLE sentence was saved and shipped to as the address)
+    r"|(?:yes|yeah|yep|yup|ok|okay|sure|alright|fine)\s*,?\s+(?:but\s+|and\s+)?(?=(?:please\s+)?(?:ship|send|deliver|use|put)\b)"
+    r"|(?:yes|yeah|yep|yup|ok|okay|sure|alright|fine)\s*,?\s+but\s*,?\s+|but\s*,?\s+(?=(?:ship|send|deliver|use|put)\b|\d))+",
     re.IGNORECASE,
 )
 
@@ -177,7 +183,7 @@ def _strip_address_filler(text: str) -> str:
     text = _ADDRESS_ANSWER_WORDS_RE.sub("", text)
     text = ADDRESS_FILLER_RE.sub("", text)
     text = _ADDRESS_ANSWER_WORDS_RE.sub("", text)
-    return _ADDRESS_TRAILER_RE.sub("", text).strip()
+    return _ADDRESS_TRAILING_WORD_RE.sub("", text).strip()
 
 
 _ADDRESS_FILLER_ONLY_RE = re.compile(r"^\s*" + _ADDRESS_LEAD_IN + r"[\s:,\-]*$", re.IGNORECASE)
