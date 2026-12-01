@@ -704,3 +704,37 @@ class TestAnAgreementBeforeAnAddress:
     ])
     def test_a_real_address_is_never_altered(self, text):
         assert main._strip_address_filler(text) == text
+
+
+class TestMoreWaysToSayYes:
+    """Found Dec 1: with "ship to the address on file, or a different one?" open, "ship it", "same address", "use
+    that address", "go for it", "absolutely", "of course", "confirmed", "y" and the Hindi / Telugu "haan", "theek hai",
+    "avunu" all got the generic re-ask or the model. Loose words ("thanks", "one", "that") must NOT become a yes."""
+
+    @pytest.mark.parametrize("text", [
+        "y", "go for it", "confirmed", "ship it", "ship there", "yes ship there", "use that address", "same address", "same one", "that one",
+        "the same", "absolutely", "of course", "definitely", "i confirm", "ok ship it", "haan", "ji haan", "haan ji", "theek hai", "sahi hai",
+        "sare", "avunu", "sure, why not", "yes use that address", "ok go for it", "Yes!!", "ok bro", "YES PLEASE",
+        "yes", "yes please", "ok", "sounds good", "proceed", "fine",
+    ])
+    def test_a_yes(self, text):
+        assert main._is_affirmative(text), text
+
+    @pytest.mark.parametrize("text", [
+        "thank you", "thanks", "thanks a lot", "one", "two", "that", "same thing", "use", "address", "ship", "there", "here", "you", "now",
+        "i", "for", "of", "hai", "no", "not that one", "not the same", "different address", "ship it to 5 Oak Lane", "use 5 Oak Lane",
+        "same address but different city", "yes but not now", "ok but what about ibuprofen", "that one is wrong", "why", "how", "wait",
+        "maybe", "I don't know", "let me think", "one more", "hello", "hi", "bye", "ok thanks", "yes thanks", "thank you very much",
+    ])
+    def test_not_a_yes(self, text):
+        assert not main._is_affirmative(text), text
+
+    @pytest.mark.parametrize("text", ["wrong address", "that's wrong", "incorrect", "that's my old address", "outdated address"])
+    def test_an_address_that_is_wrong_is_a_rejection(self, text):
+        assert main._wants_different_address(text), text
+
+
+@pytest.mark.parametrize("text", ["order ibuprofen for my 5 year old", "my old man has a fever", "my 80 year old father has a cold"])
+def test_the_word_old_alone_does_not_reject_the_address(text):
+    # my first draft added "old" to the rejection words and broke "order ibuprofen for my 5 year old"
+    assert not main._wants_different_address(text), text

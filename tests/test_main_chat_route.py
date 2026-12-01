@@ -2854,3 +2854,30 @@ class TestTheSavedAddressIsJustTheAddress:
         assert "Shipping to: 5 Oak Lane, Leeds\n" in reply
         assert store.list_orders("demo_user")[0]["address"] == "5 Oak Lane, Leeds"
         assert store.get_address("demo_user") == "5 Oak Lane, Leeds"
+
+
+class TestConfirmingTheAddressOnFile:
+    @pytest.fixture(autouse=True)
+    def _waiting(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.save_address("demo_user", "10 High St, Leeds")
+        _chat("s1", "order ibuprofen")
+        assert store.get_pending_address_confirmation("s1") is not None
+
+    @pytest.mark.parametrize("text", [
+        "y", "go for it", "confirmed", "ship it", "ship there", "yes ship there", "use that address", "same address", "that one", "the same",
+        "absolutely", "of course", "definitely", "i confirm", "ok ship it", "haan", "ji haan", "theek hai", "sare", "avunu", "sure, why not",
+    ])
+    def test_these_place_the_order_to_the_address_on_file(self, text):
+        reply = _chat("s1", text)
+        assert "Order confirmed!" in reply and "Shipping to: 10 High St, Leeds" in reply
+
+    @pytest.mark.parametrize("text", ["wrong address", "that's wrong", "incorrect", "that's my old address"])
+    def test_a_wrong_address_asks_for_the_new_one(self, text):
+        assert "what's the new shipping address" in _chat("s1", text).lower()
+        assert store.list_orders("demo_user") == []
+
+    @pytest.mark.parametrize("text", ["thank you", "thanks", "one", "same thing", "hello", "ok thanks", "maybe", "not that one"])
+    def test_polite_or_unrelated_words_do_not_place_an_order(self, text):
+        _chat("s1", text)
+        assert store.list_orders("demo_user") == []

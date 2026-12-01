@@ -582,7 +582,23 @@ AFFIRMATIVE_WORDS = {
     # to proceed.
     "continue", "proceed", "bro", "dude", "man", "correct", "right", "fine",
     "cool", "alright",
+    # Found Dec 1: "go for it", "absolutely", "of course", "definitely", "confirmed", "y" got the generic
+    # re-ask (or the model) when "ship to the address on file?" was open. Only unambiguous confirmation
+    # words are added here; the rest ("ship it", "same address", "use that address", "that one") are PHRASES
+    # below, because loose words such as "thanks", "one" or "that" must NOT make "thank you" or a bare "one"
+    # a yes.
+    "y", "absolutely", "definitely", "confirmed", "agreed", "affirmative", "yessir", "bilkul",
+    # romanised Hindi / Telugu (best-effort; needs a native speaker's review)
+    "haan", "han", "ji", "theek", "thik", "sahi", "avunu", "sare", "sari",
 }
+_AFFIRMATIVE_PHRASES = {
+    "why not", "go for it", "of course", "i confirm", "ship it", "ship there", "ship it there", "ship to that address",
+    "use that address", "use that one", "use the same address", "use the same", "use it", "same address", "same one", "same",
+    "that one", "the same", "the same one", "that address", "the same address", "that is right", "that is correct", "thats right",
+    "thats correct", "sounds right", "send it", "send it there", "yes ship it", "go with that",
+    "theek hai", "thik hai", "sahi hai", "haan theek hai", "haan sahi hai",
+}
+_PLAIN_FILLERS = {"yes", "yeah", "yep", "yup", "ok", "okay", "sure", "please", "alright", "fine", "cool", "bro", "dude", "man"}
 
 
 def _is_affirmative(text: str) -> bool:
@@ -590,7 +606,17 @@ def _is_affirmative(text: str) -> bool:
     "would you like to order this?"."""
     normalized = text.strip().lower().strip("!.,? ")
     words = re.findall(r"[a-z']+", normalized)
-    return bool(words) and all(w in AFFIRMATIVE_WORDS for w in words)
+    if not words:
+        return False
+    if all(w in AFFIRMATIVE_WORDS for w in words) or " ".join(words) in _AFFIRMATIVE_PHRASES:
+        return True
+    # a phrase, with plain "yes / ok / sure / please" around it: "ok ship it", "sure, why not", "yes use that address"
+    start, end = 0, len(words)
+    while start < end and words[start] in _PLAIN_FILLERS:
+        start += 1
+    while end > start and words[end - 1] in _PLAIN_FILLERS:
+        end -= 1
+    return " ".join(words[start:end]) in _AFFIRMATIVE_PHRASES
 
 
 # Signals like "no new one" / "i'll give another address" / "different one"
@@ -599,7 +625,9 @@ def _is_affirmative(text: str) -> bool:
 # ("no new one", "i will give another address", "i will give different
 # one") all hit the same unhelpful "should I ship to X, or give a different
 # address?" re-ask verbatim, producing a real stuck loop with no progress.
-ADDRESS_REJECTION_WORDS = {"no", "not", "different", "another", "new", "change", "elsewhere", "else", "other"}
+ADDRESS_REJECTION_WORDS = {"no", "not", "different", "another", "new", "change", "elsewhere", "else", "other", "wrong", "incorrect", "outdated"}
+# "old" alone is far too common ("my 5 year old"): only the phrase counts
+_OLD_ADDRESS_RE = re.compile(r"\bold\s+address\b|\bprevious\s+address\b", re.IGNORECASE)
 # Real bug: 6 was picked by only checking the shortest known-good
 # phrasings in tests/test_main_heuristics.py, without also checking
 # conversation_eval.py's own established "no, i will give a different
@@ -622,7 +650,7 @@ def _wants_different_address(text: str) -> bool:
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > MAX_ADDRESS_REJECTION_WORDS:
         return False
-    return any(w in ADDRESS_REJECTION_WORDS for w in words)
+    return any(w in ADDRESS_REJECTION_WORDS for w in words) or bool(_OLD_ADDRESS_RE.search(text))
 
 
 # Short + contains a clear decline word — same conservative pattern as
