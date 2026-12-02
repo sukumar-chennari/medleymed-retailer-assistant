@@ -1084,7 +1084,11 @@ _FIRST_LAST_RE = re.compile(
 )
 
 
-def _order_lookup_reply(text: str) -> str | None:
+def _order_lookup_reply(text: str, shown_products: list[dict] | None = None) -> str | None:
+    # "order number 3" right after a product list is picking the third product, not looking up order 3
+    pick = _BARE_ORDER_NUMBER_RE.match(text)
+    if pick and shown_products and 1 <= int(pick.group(1)) <= len(shown_products):
+        return None
     words = re.findall(r"[a-z']+", text.lower())
     if not words or len(words) > 16 or "@" in text or "?" in text and len(words) > 14:
         return None
@@ -2080,7 +2084,9 @@ ORDER_ADDRESS_CHANGE_REPLY = (
 #   product (the two references were read as a quantity);
 # - "both of them" -> the model's own prose, nothing selected.
 # Resolved against the list that was actually shown, never the catalog.
-_NUMBERED_REF_RE = re.compile(r"(?:\b(?:number|no\.?|option|item|choice)|#)\s*(\d{1,2})\b", re.IGNORECASE)
+_NUMBERED_REF_RE = re.compile(r"(?:\b(?:number|no\.?|option|item|choice|order)|#)\s*(?:number\s*|no\.?\s*)?(\d{1,2})\b", re.IGNORECASE)
+# "order number 3" / "order 3" typed right after a product list picks the THIRD PRODUCT (not order #3)
+_BARE_ORDER_NUMBER_RE = re.compile(r"^\s*(?:order|number|no\.?|option|item|choice)\s*(?:number\s*|no\.?\s*)?#?\s*(\d{1,2})\s*[.!]?\s*$", re.IGNORECASE)
 _MANY_REF_RE = re.compile(r"\b(?:both(?:\s+of\s+(?:them|these|those))?|all\s+of\s+(?:them|these|those)|the\s+first\s+two|the\s+last\s+two|two\s+of\s+them)\b", re.IGNORECASE)
 _NOT_A_SELECTION_RE = re.compile(
     r"\b(?:what|how|why|which|tell|about|more|explain|difference|compare|vs|better|safe|side|dose|dosage|price|cost|cheap\w*|"
@@ -2695,7 +2701,7 @@ def chat(req: ChatRequest):
             reply = modification_reply
             messages.append({"role": "user", "content": text})
             messages.append({"role": "assistant", "content": reply})
-        elif text and (lookup_reply := _order_lookup_reply(text)):
+        elif text and (lookup_reply := _order_lookup_reply(text, last_products)):
             reply = lookup_reply
             messages.append({"role": "user", "content": text})
             messages.append({"role": "assistant", "content": reply})

@@ -2913,3 +2913,32 @@ class TestAListItemToAvoidIsNotOrdered:
     def test_choosing_from_the_list_still_orders_it(self, text, product_id):
         _chat("s1", text)
         assert store.get_pending_order("s1")["product_id"] == product_id
+
+
+class TestOrderNumberAfterAProductList:
+    """Found Dec 2: "order number 3" typed right after a recommendation list answered "You haven't placed any orders
+    yet." (the order-lookup handler read it as order #3), and "order 3" got "nothing waiting to confirm". After a
+    list it picks the third PRODUCT."""
+
+    @pytest.fixture(autouse=True)
+    def _list_shown(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.set_last_products("s1", [store.find_product("fev-001"), store.find_product("fev-002"), store.find_product("fev-003")])
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("order number 3", "fev-003"), ("order 3", "fev-003"), ("order #2", "fev-002"), ("number 3", "fev-003"),
+        ("order no. 2", "fev-002"), ("order number 1", "fev-001"), ("Order Number 2.", "fev-002"),
+    ])
+    def test_it_picks_that_product(self, text, product_id):
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == product_id
+
+    @pytest.mark.parametrize("text", ["order number 9", "status of order number 3", "show order number 3", "cancel order number 3"])
+    def test_a_lookup_cancel_or_an_out_of_range_number_is_not_a_pick(self, text):
+        _chat("s1", text)
+        assert store.get_pending_order("s1") is None and store.get_pending_address_confirmation("s1") is None
+
+    def test_status_of_a_real_order_still_works_with_a_list_shown(self):
+        store.save_address("demo_user", "10 High St, Leeds")
+        store.create_order("demo_user", "col-001", "10 High St, Leeds", 1)
+        assert "Order ID: ord-0001" in _chat("s1", "status of order number 1")
