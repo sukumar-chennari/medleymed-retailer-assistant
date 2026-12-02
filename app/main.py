@@ -2088,6 +2088,12 @@ _NOT_A_SELECTION_RE = re.compile(
     re.IGNORECASE,
 )
 _MAX_LIST_REFERENCE_WORDS = 10
+# "not the first one", "anything but the first", "other than the second": the product referred to is the one to
+# AVOID. It was ordered (found Dec 2: "not the first one" started an order for the FIRST product).
+_EXCLUDING_LIST_RE = re.compile(
+    r"\b(?:not|except|but|besides|other\s+than|apart\s+from|anything\s+but|rather\s+than|instead\s+of|without|skip|exclude|excluding|don'?t|do\s+not)\b",
+    re.IGNORECASE,
+)
 
 
 def _resolve_list_reference(text: str, shown: list[dict] | None) -> tuple[str, list[dict]] | None:
@@ -2113,6 +2119,8 @@ def _resolve_list_reference(text: str, shown: list[dict] | None) -> tuple[str, l
     positions = list(dict.fromkeys(positions))
     if any(not 1 <= n <= len(shown) for n in positions):
         return None
+    if positions and _EXCLUDING_LIST_RE.search(text):
+        return "except", [shown[n - 1] for n in positions]
     if len(positions) >= 2:
         return "many", [shown[n - 1] for n in positions]
     if _MANY_REF_RE.search(text):
@@ -2134,8 +2142,16 @@ def _resolve_list_reference(text: str, shown: list[dict] | None) -> tuple[str, l
         if tokens & distinctive:
             named.append(product)
     if len(named) == 1 and len(words) <= 6:
-        return "one", named
+        return ("except" if _EXCLUDING_LIST_RE.search(text) else "one"), named
     return None
+
+
+def _reply_for_an_excluded_reference(shown: list[dict], excluded: list[dict]) -> str:
+    left = [p for p in shown if p["id"] not in {e["id"] for e in excluded}]
+    if not left:
+        return "That leaves nothing from the list I showed. Tell me what you are dealing with (fever or cold) and I will suggest something else."
+    listing = "\n".join(f"- {p['name']} ({p['id']})" for p in left)
+    return f"Understood, not {' or '.join(e['name'] for e in excluded)}. Which of these would you like instead?\n{listing}\n\nSay the name, its number in the list, or \"the first one\"."
 
 
 def _reply_for_many_references(products: list[dict]) -> str:
@@ -2875,6 +2891,8 @@ def chat(req: ChatRequest):
             kind, products = list_reference
             if kind == "many":
                 reply = _reply_for_many_references(products)
+            elif kind == "except":
+                reply = _reply_for_an_excluded_reference(last_products, products)
             else:
                 order = json.loads(tools.start_order(products[0]["id"], req.session_id))
                 reply = _reply_for_start_order_result(order)

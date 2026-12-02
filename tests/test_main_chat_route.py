@@ -2881,3 +2881,35 @@ class TestConfirmingTheAddressOnFile:
     def test_polite_or_unrelated_words_do_not_place_an_order(self, text):
         _chat("s1", text)
         assert store.list_orders("demo_user") == []
+
+
+class TestAListItemToAvoidIsNotOrdered:
+    """Found Dec 2: after a recommendation list, "not the first one" and "anything but the first" STARTED AN ORDER FOR
+    THE FIRST PRODUCT — the opposite of what was said."""
+
+    @pytest.fixture(autouse=True)
+    def _list_shown(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.set_last_products("s1", [store.find_product("fev-001"), store.find_product("fev-002"), store.find_product("fev-003")])
+
+    @pytest.mark.parametrize("text, excluded", [
+        ("not the first one", "Paracetamol 500mg Tablets"), ("anything but the first", "Paracetamol 500mg Tablets"),
+        ("other than the second", "Paracetamol Extra Strength 650mg"), ("I don't want the first one", "Paracetamol 500mg Tablets"),
+        ("except the last one", "Ibuprofen 200mg Tablets"), ("not number 2", "Paracetamol Extra Strength 650mg"),
+        ("skip the first", "Paracetamol 500mg Tablets"), ("not ibuprofen", "Ibuprofen 200mg Tablets"), ("everything but ibuprofen", "Ibuprofen 200mg Tablets"),
+    ])
+    def test_nothing_is_ordered_and_the_others_are_offered(self, text, excluded):
+        reply = _chat("s1", text)
+        assert reply.startswith(f"Understood, not {excluded}."), reply
+        assert "Which of these would you like instead?" in reply
+        assert store.get_pending_order("s1") is None and store.get_pending_address_confirmation("s1") is None
+        offered = reply.split("instead?")[1]
+        assert excluded not in offered
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("the first one", "fev-001"), ("the second one please", "fev-002"), ("I'll take the third", "fev-003"), ("number 2", "fev-002"),
+        ("the ibuprofen one", "fev-003"), ("last one", "fev-003"),
+    ])
+    def test_choosing_from_the_list_still_orders_it(self, text, product_id):
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == product_id
