@@ -156,7 +156,12 @@ _ALLERGY_WINDOW = 60
 # For the current-medication conditions a question or an intention ("can I take",
 # "safe to take", "I want to take") is not a statement.
 _QUESTION_PREFIX_RE = re.compile(
-    r"(?:\b(?:can|could|should|may|would|will|do|does|shall)\s+(?:i|we|you)\s+|\bto\s+|\b(?:if|whether)\s+(?:i|we)\s+)$", re.IGNORECASE
+    r"(?:\b(?:can|could|should|may|would|will|do|does|shall)\s+(?:i|we|you)\s+|\bto\s+|\b(?:if|whether)\s+(?:i|we)\s+"
+    # An INTENTION is not a statement either: "I'll take ibuprofen", "let me take it", "I should take it",
+    # "gonna take it" were read as already taking another anti-inflammatory and the order was refused
+    # (found Dec 2). "I take / I'm taking / I took" remain statements of use.
+    r"|\bi(?:'ll|'d|\s+will|\s+would|\s+should|\s+could|\s+might|\s+may|'m\s+going\s+to|\s+am\s+going\s+to)\s+|\blet\s+me\s+|\b(?:gonna|wanna)\s+|\bhow\s+about\s+(?:i\s+)?)$",
+    re.IGNORECASE,
 )
 _STATEMENT_ONLY_KEYS = {"nsaid_use", "paracetamol_use"}
 

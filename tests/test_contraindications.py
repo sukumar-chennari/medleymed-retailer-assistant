@@ -700,3 +700,33 @@ class TestAQuestionAboutAMedicineIsNotTheCustomersCondition:
         store.save_session_messages("s-q2", [{"role": "user", "content": "what is a blood thinner"}, {"role": "user", "content": "I'm on warfarin"}])
         ci.set_current_text("order Ibuprofen 200mg Tablets")
         assert "error" in json.loads(tools.start_order("fev-003", "s-q2"))
+
+
+class TestAnIntentionToTakeIsNotAStatementOfUse:
+    """Found Dec 2: "I'll take ibuprofen" (picking it from a list), "let me take ibuprofen", "I should take it" were
+    read as ALREADY taking another anti-inflammatory ("you mentioned another anti-inflammatory"), so the order the
+    customer had just chosen was refused. Only "I take / I'm taking / I took / I'm on" state current use."""
+
+    @staticmethod
+    def _refusal(text, product_id="fev-003"):
+        return ci.refusal_for(store.find_product(product_id), ci.stated_text([text]))
+
+    @pytest.mark.parametrize("text", [
+        "I'll take ibuprofen", "I will take ibuprofen", "I'd take ibuprofen", "let me take ibuprofen", "I want to take ibuprofen",
+        "I'm going to take ibuprofen", "gonna take ibuprofen", "I should take ibuprofen", "I could take ibuprofen", "maybe I'll take ibuprofen",
+        "I think I'll take ibuprofen", "I'll take the ibuprofen", "how about I take ibuprofen", "I might take ibuprofen", "wanna take ibuprofen",
+    ])
+    def test_an_intention_is_not_a_condition(self, text):
+        assert self._refusal(text) is None, text
+
+    @pytest.mark.parametrize("text", [
+        "I take ibuprofen", "I'm taking ibuprofen", "I took ibuprofen", "I'm on ibuprofen", "I use ibuprofen", "I take aspirin daily",
+        "I am taking naproxen", "I take ibuprofen and I'll take paracetamol",
+    ])
+    def test_a_statement_of_current_use_still_blocks(self, text):
+        assert self._refusal(text), text
+
+    def test_the_same_for_paracetamol_products(self):
+        assert self._refusal("I'll take paracetamol", "fev-001") is None
+        assert self._refusal("I take paracetamol", "fev-001")
+        assert self._refusal("I'm taking paracetamol", "fev-001")
