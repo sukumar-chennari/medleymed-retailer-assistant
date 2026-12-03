@@ -2942,3 +2942,52 @@ class TestOrderNumberAfterAProductList:
         store.save_address("demo_user", "10 High St, Leeds")
         store.create_order("demo_user", "col-001", "10 High St, Leeds", 1)
         assert "Order ID: ord-0001" in _chat("s1", "status of order number 1")
+
+
+class TestMoreWaysToPickFromAListAndAskAboutPrice:
+    """Found Dec 3 (the leftovers of Dec 2's probe): after a recommendation list "the middle one", "the 650" and
+    "the 500mg" went to the model, "the most expensive" had no answer, and "what is the most expensive medicine you
+    have" had none either although the cheapest does."""
+
+    @pytest.fixture(autouse=True)
+    def _list_shown(self, isolated_db, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+        store.set_last_products("s1", [store.find_product("fev-001"), store.find_product("fev-002"), store.find_product("fev-003")])
+
+    @pytest.mark.parametrize("text, product_id", [
+        ("the middle one", "fev-002"), ("middle one", "fev-002"), ("the middle", "fev-002"),
+        ("the 650", "fev-002"), ("the 650mg", "fev-002"), ("650", "fev-002"), ("order the 650", "fev-002"), ("the 650 one please", "fev-002"),
+        ("the 500mg", "fev-001"), ("I'll take the 500mg one", "fev-001"), ("the 200mg", "fev-003"),
+    ])
+    def test_it_picks_that_product(self, text, product_id):
+        _chat("s1", text)
+        assert store.get_pending_order("s1")["product_id"] == product_id
+
+    def test_not_the_middle_one_orders_nothing(self):
+        assert _chat("s1", "not the middle one").startswith("Understood, not Paracetamol Extra Strength 650mg.")
+        assert store.get_pending_order("s1") is None
+
+    @pytest.mark.parametrize("text", ["the 800mg", "the 1000"])
+    def test_a_strength_not_in_the_list_is_not_guessed(self, text):
+        _chat("s1", text)
+        assert store.get_pending_order("s1") is None
+
+    @pytest.mark.parametrize("text", ["the most expensive", "the most expensive one", "the priciest"])
+    def test_the_most_expensive_of_the_list_shown(self, text):
+        assert _chat("s1", text) == "Of the products I just showed you, the highest-priced is Paracetamol Extra Strength 650mg at $6.49."
+        assert store.get_pending_order("s1") is None
+
+    @pytest.mark.parametrize("text, expected", [
+        ("what is the most expensive medicine you have", "The highest-priced product we carry is Cold & Flu Multi-Symptom Relief at $8.49."),
+        ("what is the most expensive fever medicine", "The highest-priced fever product we carry is Children's Paracetamol Syrup at $7.99."),
+        ("most expensive cold product", "The highest-priced cold product we carry is Cold & Flu Multi-Symptom Relief at $8.49."),
+    ])
+    def test_the_most_expensive_in_the_whole_catalog(self, text, expected):
+        store.set_last_products("s2", [])          # no list on screen for this session
+        assert _chat("s2", text) == expected
+
+    def test_both_extremes_are_answered_together(self):
+        reply = _chat("s2", "most expensive and cheapest")
+        assert "lowest-priced product we carry is Paracetamol 500mg Tablets at $4.99." in reply
+        assert "highest-priced product we carry is Cold & Flu Multi-Symptom Relief at $8.49." in reply
+

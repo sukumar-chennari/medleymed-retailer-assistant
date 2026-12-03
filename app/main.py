@@ -1272,6 +1272,7 @@ _PRICE_NOT_DOSE_RE = re.compile(r"\b(?:dose|dosage|dosing|take|taking|safe|side\
 _CHEAPEST_RE = re.compile(
     r"\b(?:cheap(?:est)?|lowest[- ]priced?|least expensive|most affordable)\b", re.IGNORECASE
 )
+_PRICIEST_RE = re.compile(r"\b(?:most\s+expensive|priciest|highest[- ]priced?|costliest|most\s+costly)\b", re.IGNORECASE)
 _COLD_CATEGORY_WORDS = {"cold", "cough", "flu", "congestion", "runny", "allergy", "allergies", "hayfever"}
 _MAX_PRICE_QUESTION_WORDS = 16
 
@@ -1340,6 +1341,30 @@ def _price_reply(text: str, shown_products: list[dict] | None = None) -> str | N
         cheapest = min(p["price_usd"] for p in shown_products)
         winners = " and ".join(p["name"] for p in shown_products if p["price_usd"] == cheapest)
         return f"Of the products I just showed you, the lowest-priced is {winners} at ${cheapest:.2f}."
+
+    if shown_products and len(shown_products) > 1 and _PRICIEST_RE.search(text) and (_ABOUT_THE_SHOWN_LIST_RE.search(text) or len(words) <= 6):
+        top = max(p["price_usd"] for p in shown_products)
+        winners = " and ".join(p["name"] for p in shown_products if p["price_usd"] == top)
+        return f"Of the products I just showed you, the highest-priced is {winners} at ${top:.2f}."
+
+    if _PRICIEST_RE.search(text) and _CHEAPEST_RE.search(text):
+        # "most expensive and cheapest": answer BOTH (one used to be dropped silently)
+        scope = " ".join(w for w in words if w in {"fever", "cold", "cough", "flu"})
+        low = _price_reply(f"cheapest {scope}", shown_products)
+        high = _price_reply(f"most expensive {scope}", shown_products)
+        return f"{low}\n{high}" if low and high else (low or high)
+
+    if _PRICIEST_RE.search(text) and not _CHEAPEST_RE.search(text):
+        if set(words) & {"fever"} and not set(words) & _COLD_CATEGORY_WORDS:
+            category, label = "fever", "fever "
+        elif set(words) & _COLD_CATEGORY_WORDS and "fever" not in words:
+            category, label = "cold", "cold "
+        else:
+            category, label = None, ""
+        pool = [p for p in catalog if category is None or p["category"] == category]
+        top = max(p["price_usd"] for p in pool)
+        listed = " and ".join(p["name"] for p in pool if p["price_usd"] == top)
+        return f"The highest-priced {label}product we carry is {listed} at ${top:.2f}."
 
     if _CHEAPEST_RE.search(text):
         if set(words) & {"fever"} and not set(words) & _COLD_CATEGORY_WORDS:
@@ -2134,6 +2159,14 @@ def _resolve_list_reference(text: str, shown: list[dict] | None) -> tuple[str, l
     if len(positions) == 1:
         return "one", [shown[positions[0] - 1]]
 
+    # "the middle one" of an odd-length list, and a strength the list has once ("the 650", "the 500mg"):
+    # both went to the model (found Dec 3).
+    if re.search(r"\bmiddle\b", text, re.IGNORECASE) and len(shown) % 2 == 1:
+        return ("except" if _EXCLUDING_LIST_RE.search(text) else "one"), [shown[len(shown) // 2]]
+    for strength in re.findall(r"\b(\d{3,4})\s*(?:mg)?\b", text):
+        by_strength = [p for p in shown if re.search(rf"\b{strength}\s?mg\b", p["name"].lower())]
+        if len(by_strength) == 1:
+            return ("except" if _EXCLUDING_LIST_RE.search(text) else "one"), by_strength
     # By name: a distinctive word (>= 5 letters) in the product's name or
     # ingredient that belongs to exactly one listed product.
     tokens = set(words)
