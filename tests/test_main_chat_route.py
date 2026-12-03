@@ -2991,3 +2991,22 @@ class TestMoreWaysToPickFromAListAndAskAboutPrice:
         assert "lowest-priced product we carry is Paracetamol 500mg Tablets at $4.99." in reply
         assert "highest-priced product we carry is Cold & Flu Multi-Symptom Relief at $8.49." in reply
 
+
+class TestHindiDeclinesWhileSomethingWaits:
+    @pytest.fixture(autouse=True)
+    def _no_model(self, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+
+    @pytest.mark.parametrize("text", ["nahi", "nahi chahiye", "mat bhejo", "rehne do"])
+    def test_the_email_question_is_closed(self, text):
+        _chat("s1", "order ibuprofen")
+        _chat("s1", "12 Baker Street, London")
+        assert store.get_pending_email("s1") == "ord-0001"
+        assert "without an email receipt" in _chat("s1", text)
+        assert store.get_pending_email("s1") is None
+
+    @pytest.mark.parametrize("text", ["nahi", "nahi chahiye", "rehne do"])
+    def test_a_waiting_order_is_dropped(self, text):
+        _chat("s1", "order ibuprofen")
+        assert "won't place that order" in _chat("s1", text)
+        assert store.get_pending_order("s1") is None

@@ -738,3 +738,22 @@ class TestMoreWaysToSayYes:
 def test_the_word_old_alone_does_not_reject_the_address(text):
     # my first draft added "old" to the rejection words and broke "order ibuprofen for my 5 year old"
     assert not main._wants_different_address(text), text
+
+
+class TestHindiAndTeluguDeclines:
+    """Found Dec 3: "nahi chahiye" (I don't want it), the everyday Hindi "nahi" (no), "mat bhejo" (don't send), "rehne do"
+    (leave it) went to the model and left the question open. Best-effort words; a native speaker should review them."""
+
+    @pytest.mark.parametrize("text", [
+        "nahi", "nahin", "nhi", "nahi chahiye", "nahin chahiye", "mat bhejo", "rehne do", "zaroorat nahi", "jarurat nahi",
+        "baad mein", "vaddu", "kaadu", "no", "nope", "later",
+    ])
+    def test_declines(self, text):
+        assert main._declines(text), text
+
+    @pytest.mark.parametrize("text", [
+        "12 Baker Street, London", "yes", "haan", "theek hai", "ji haan", "hello", "order ibuprofen", "I have a fever", "the bad address",
+        "what is baad", "ibuprofen dose please",
+    ])
+    def test_does_not_decline(self, text):
+        assert not main._declines(text), text

@@ -657,7 +657,12 @@ def _wants_different_address(text: str) -> bool:
 # guardrails.py's GREETING_WORDS/BYE_WORDS (a short message containing one
 # of these is basically never anything else). Used to detect the user
 # opting out of a pending email/address ask rather than answering it.
-DECLINE_WORDS = {"no", "nope", "nah", "skip", "cancel", "nevermind", "later"}
+DECLINE_WORDS = {
+    "no", "nope", "nah", "skip", "cancel", "nevermind", "later",
+    # romanised Hindi / Telugu "no" (found Dec 3: "nahi chahiye" went to the model; best-effort, needs a native
+    # speaker's review)
+    "nahi", "nahin", "nhi", "vaddu", "kaadu",
+}
 MAX_DECLINE_WORDS = 6
 
 
@@ -667,6 +672,7 @@ MAX_DECLINE_WORDS = 6
 # (found Nov 14). Deliberately NOT "don't want": "I don't want that address" rejects
 # the address, not the order.
 _DECLINE_PHRASE_RE = re.compile(
+    r"\brehne\s+do\b|\bmat\s+(?:bhejo|karo|karna|bhejna)\b|\b(?:zaroorat|jarurat|zarurat)\s+nahi\b|\bbad\s+mein\b|\bbaad\s+mein\b|"
     r"\bnot\s+now\b|\bnever\s*mind\b|\bforget\s+(?:it|that|this)\b|\bstop\b|\bleave\s+it\b|\bdrop\s+it\b|"
     r"\b(?:i\s+)?changed\s+my\s+mind\b|\bnot\s+interested\b|\bno\s+thanks?\b",
     re.IGNORECASE,
