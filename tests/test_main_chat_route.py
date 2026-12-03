@@ -3010,3 +3010,41 @@ class TestHindiDeclinesWhileSomethingWaits:
         _chat("s1", "order ibuprofen")
         assert "won't place that order" in _chat("s1", text)
         assert store.get_pending_order("s1") is None
+
+
+class TestSavedEmailAnswersToTheEmailQuestion:
+    """Found Dec 3: when asked "what email address should I send the confirmation to?", "use my saved email", "same email",
+    "the one on file" went to the model (or got a bare re-ask) although the code knows whether one is saved."""
+
+    @pytest.fixture(autouse=True)
+    def _no_model(self, monkeypatch):
+        monkeypatch.setattr(main, "run_turn", lambda messages, **kwargs: ("from the model", messages))
+
+    def _asked_for_an_email(self):
+        _chat("s1", "order ibuprofen")
+        _chat("s1", "12 Baker Street, London")
+        assert store.get_pending_email("s1") == "ord-0001"
+
+    @pytest.mark.parametrize("text", [
+        "use my saved email", "same email", "use the email you have", "the one on file", "the same one", "yes send it to my saved email",
+        "my existing email", "the email you already have",
+    ])
+    def test_with_nothing_saved_it_says_so_and_stays_open(self, text):
+        self._asked_for_an_email()
+        reply = _chat("s1", text)
+        assert reply == "I don't have an email address saved for you yet. What email address should I send the confirmation for order ord-0001 to?"
+        assert store.get_pending_email("s1") == "ord-0001"
+        assert "sent the confirmation" in _chat("s1", "bob@gmail.com")
+
+    def test_with_one_saved_it_is_used(self):
+        self._asked_for_an_email()
+        store.save_email("demo_user", "saved@x.com")
+        reply = _chat("s1", "use my saved email")
+        assert "sent the confirmation for order ord-0001 to saved@x.com" in reply
+        assert store.get_pending_email("s1") is None
+
+    @pytest.mark.parametrize("text", ["bob@gmail.com", "no thanks", "skip", "why do you need my email", "yes"])
+    def test_the_other_answers_are_unaffected(self, text):
+        self._asked_for_an_email()
+        reply = _chat("s1", text)
+        assert "I don't have an email address saved" not in reply

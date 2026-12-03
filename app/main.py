@@ -1857,6 +1857,11 @@ _EMAIL_WHY_RE = re.compile(
     r"^\s*(?:why|what\s+for|what\s+is\s+(?:it|that)\s+for|why\s+(?:do\s+you\s+need\s+(?:it|that)|is\s+(?:it|that)\s+needed))\s*\??\s*$",
     re.IGNORECASE,
 )
+_EMAIL_REFERS_TO_SAVED_RE = re.compile(
+    r"\b(?:my\s+|the\s+)?(?:saved|same|existing|usual|previous|stored)\s+(?:e-?mail|one|address)\b|"
+    r"\b(?:the\s+)?(?:e-?mail|one|address)\s+(?:you\s+(?:already\s+)?have|on\s+file|i\s+gave\s+(?:you\s+)?before)\b|\bsame\s+one\b",
+    re.IGNORECASE,
+)
 _EMAIL_SEND_IT_RE = re.compile(r"\b(?:send|email|mail)\b.{0,25}\b(?:it|that|this|me|my\s+e-?mail|the\s+(?:receipt|confirmation))\b", re.IGNORECASE)
 
 
@@ -1880,6 +1885,13 @@ def _email_prompt_reply(text: str, session_id: str, order_id: str, messages: lis
     if _EMAIL_SKIP_RE.search(text) and not _EMAIL_SEND_IT_RE.search(text):
         store.clear_pending_email(session_id)
         return "No problem — the order's already confirmed without an email receipt. Anything else I can help with?"
+    if _EMAIL_REFERS_TO_SAVED_RE.search(text):
+        saved = store.get_email("demo_user")
+        if saved:
+            store.clear_pending_email(session_id)
+            return _complete_pending_email(saved, order_id)
+        # "use my saved email" / "the one on file" with nothing saved went to the model (found Dec 3)
+        return f"I don't have an email address saved for you yet. What email address should I send the confirmation for order {order_id} to?"
     if _EMAIL_WHY_RE.search(text):
         return (
             f"I'd use it only to send you the confirmation for order {order_id}. It's optional: reply with "
